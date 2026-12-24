@@ -42,6 +42,18 @@ def test_dbscan_k_distance():
     assert np.all(kd >= 0)
 
 
+def test_dbscan_neighbors_and_k_distances_across_blocks():
+    X = np.tile([[0.0], [10.0]], (251, 1))
+    X = np.vstack([X, [[30.0]]])
+    distances = np.abs(X - X.T)
+    db = DBSCAN(eps=0.0, min_samples=2)
+
+    np.testing.assert_array_equal(db.fit_predict(X), [0, 1] * 251 + [-1])
+    k = 251
+    expected = np.sort(np.sort(distances, axis=1)[:, k])
+    np.testing.assert_array_equal(DBSCAN.k_distance(X, k), expected)
+
+
 def test_dbscan_single_cluster():
     rng = np.random.RandomState(42)
     X = rng.randn(20, 2) * 0.1 + np.array([0, 0])

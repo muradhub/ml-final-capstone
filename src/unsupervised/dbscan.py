@@ -1,3 +1,5 @@
+from collections.abc import Iterator
+
 import numpy as np
 
 
@@ -40,33 +42,24 @@ class DBSCAN:
 
     def _region_query_all(self, X: np.ndarray) -> list:
         """Precompute, for every point, the indices of points within eps (inclusive)."""
-        n_samples = X.shape[0]
-        dist = self._pairwise_dist(X)
-        within_eps = dist <= self.eps
-        return [np.where(within_eps[i])[0] for i in range(n_samples)]
+        neighbors = []
+        for _, distances in self._distance_blocks(X):
+            within_eps = distances <= self.eps
+            neighbors.extend(np.flatnonzero(row) for row in within_eps)
+        return neighbors
 
     @staticmethod
-    def _pairwise_dist(X: np.ndarray, row_block: int = 500) -> np.ndarray:
-        """Memory-safe pairwise Euclidean distances, shape (N, N).
-
-        Naively broadcasting X[:, None, :] - X[None, :, :] materializes an
-        (N, N, D) tensor -- for N=2000, D=784 (e.g. mnist_binary) that's
-        23.4 GiB and crashes. Instead we use the identity
-            ||a - b||^2 = ||a||^2 + ||b||^2 - 2 a.b
-        which only ever needs an (N, N) matrix, independent of D. Rows are
-        processed in blocks so peak memory stays O(row_block * N) rather
-        than O(N^2), which also keeps this safe if N grows in the future.
-        """
+    def _distance_blocks(X: np.ndarray, row_block: int = 500) -> Iterator[tuple[int, np.ndarray]]:
+        """Yield Euclidean distance rows in blocks using the squared-norm identity."""
         sq_norms = np.sum(X ** 2, axis=1)
         n = X.shape[0]
-        dist = np.empty((n, n), dtype=float)
         for start in range(0, n, row_block):
             end = min(start + row_block, n)
             block = X[start:end]
             sq_dist_block = sq_norms[start:end, None] + sq_norms[None, :] - 2.0 * block @ X.T
             np.maximum(sq_dist_block, 0, out=sq_dist_block)  # clip tiny negative rounding error
-            dist[start:end] = np.sqrt(sq_dist_block)
-        return dist
+            np.sqrt(sq_dist_block, out=sq_dist_block)
+            yield start, sq_dist_block.astype(float, copy=False)
 
     def _expand_cluster(self, seed_idx: int, neighbors: list, cluster_id: int) -> None:
         self.labels_[seed_idx] = cluster_id
@@ -102,10 +95,14 @@ class DBSCAN:
         compute the distance to its k-th nearest neighbour, sorted ascending.
         Not part of the binding interface, but needed to choose eps near the "knee".
         """
-        dist = DBSCAN._pairwise_dist(X)
-        dist_sorted = np.sort(dist, axis=1)
-        # Column 0 is distance to self (0.0); the k-th nearest neighbour is column k.
-        k_dist = dist_sorted[:, k]
+        n = X.shape[0]
+        if not -n <= k < n:
+            raise IndexError(f"k={k} is out of bounds for {n} points")
+        k_dist = np.empty(n, dtype=float)
+        # Column 0 includes the point itself; select the same order statistic as sorting.
+        for start, distances in DBSCAN._distance_blocks(X):
+            distances.partition(k, axis=1)
+            k_dist[start:start + len(distances)] = distances[:, k]
         return np.sort(k_dist)
 
     @property
