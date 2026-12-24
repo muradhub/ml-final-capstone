@@ -1,6 +1,10 @@
 import numpy as np
 
 
+# Small inputs avoid the overhead of allocating and partitioning row indices.
+_BATCH_PREDICTION_MIN_ROWS = 64
+
+
 class Node:
     def __init__(
             self,
@@ -208,14 +212,45 @@ class DecisionTree:
         return np.random.choice(n_features, n_select, replace=False)
 
     def predict(self, X: np.ndarray) -> np.ndarray:
-        return np.array([self.classes_[np.argmax(self._traverse_tree(x, self.root).value)] for x in X])
+        if len(X) < _BATCH_PREDICTION_MIN_ROWS:
+            return np.array([
+                self.classes_[np.argmax(self._traverse_tree(x, self.root).value)]
+                for x in X
+            ])
+        predictions = np.empty(len(X), dtype=self.classes_.dtype)
+        for node, rows in self._leaf_batches(np.asarray(X)):
+            predictions[rows] = self.classes_[np.argmax(node.value)]
+        return predictions
 
     def predict_proba(self, X: np.ndarray) -> np.ndarray:
-        probas = []
-        for x in X:
-            leaf_value = self._traverse_tree(x, self.root).value
-            probas.append(leaf_value / np.sum(leaf_value))
-        return np.array(probas)
+        if len(X) < _BATCH_PREDICTION_MIN_ROWS:
+            probas = []
+            for x in X:
+                leaf_value = self._traverse_tree(x, self.root).value
+                probas.append(leaf_value / np.sum(leaf_value))
+            return np.array(probas)
+        probas = np.empty((len(X), len(self.classes_)))
+        for node, rows in self._leaf_batches(np.asarray(X)):
+            probas[rows] = node.value / np.sum(node.value)
+        return probas
+
+    def _leaf_batches(self, X: np.ndarray):
+        """Route row indices in batches and scatter results in input order."""
+        pending = [(self.root, np.arange(len(X)))]
+        while pending:
+            node, rows = pending.pop()
+            if node.left is None and node.right is None:
+                yield node, rows
+                continue
+            values = X[rows, node.feature_index]
+            # Match the scalar comparison on NumPy versions that narrow
+            # a scalar threshold when comparing it to a whole array.
+            dtype = np.result_type(values[0], node.threshold)
+            left = values.astype(dtype, copy=False) <= node.threshold
+            if left.any():
+                pending.append((node.left, rows[left]))
+            if not left.all():
+                pending.append((node.right, rows[~left]))
 
     def _traverse_tree(self, x: np.ndarray, node: Node) -> Node:
         if node.left is None and node.right is None:

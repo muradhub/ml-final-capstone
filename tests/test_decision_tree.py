@@ -1,6 +1,6 @@
 import numpy as np
 import pytest
-from src.trees.decision_tree import DecisionTree
+from src.trees.decision_tree import DecisionTree, Node
 
 
 def test_binary_classification():
@@ -117,3 +117,24 @@ def test_max_features_subset():
     tree3 = DecisionTree(max_features=3, random_state=42)
     tree3.fit(X, y)
     assert tree.feature_importances().shape == (10,)
+
+
+
+def test_batch_prediction_matches_row_predictions():
+    tree = DecisionTree()
+    tree.classes_ = np.array(["normal", "incident"])
+    tree.root = Node(
+        feature_index=0,
+        threshold=np.float64(2 - 2**-26),
+        left=Node(value=np.array([4.0, 1.0])),
+        right=Node(value=np.array([1.0, 6.0])),
+    )
+    inputs = np.array([[3.0], [2.0], [np.nan], [1.0]], dtype=np.float32)
+    X = np.tile(inputs, (40, 1))
+    np.testing.assert_array_equal(
+        tree.predict(X), np.concatenate([tree.predict(row[None, :]) for row in X])
+    )
+    np.testing.assert_array_equal(
+        tree.predict_proba(X),
+        np.concatenate([tree.predict_proba(row[None, :]) for row in X]),
+    )
