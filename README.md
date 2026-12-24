@@ -106,6 +106,23 @@ rather than unit tests, not core algorithm logic.
 6. Bias–variance decomposition (100 bootstraps)
 7. Unsupervised analysis (PCA, K-Means, DBSCAN)
 
+## Performance benchmarks
+
+**Decision tree inference.** For inputs of 64 rows or more, prediction routes groups of rows
+through the tree and computes the result once per reached leaf. A local benchmark used 100,000
+synthetic inputs with 12 features and the same fitted tree capped at depth 8. Across five runs,
+median `predict` time dropped from 308 ms to 16 ms and median `predict_proba` time dropped from
+621 ms to 19 ms. Predictions and probabilities matched row-by-row inference exactly.
+
+**DBSCAN.** Fitting processes distances in blocks of up to 500 rows. The k-distance calculation
+selects the requested distance from each row by partial partitioning. On 5,000 synthetic points
+with 24 features, cluster labels and k-distances matched the previous implementation exactly.
+
+| Operation | Runtime before → after | Peak traced allocation before → after |
+| --- | ---: | ---: |
+| Fit | 681 → 522 ms | 267 → 80 MiB |
+| k-distance | 1,040 → 592 ms | 382 → 76 MiB |
+
 ## Datasets
 
 | Dataset | Size | Task | Source |
